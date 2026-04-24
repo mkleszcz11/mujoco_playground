@@ -1,0 +1,47 @@
+{
+  "os":  "Linux-6.17.0-22-generic-x86_64-with-glibc2.39",
+  "python":  "CPython 3.11.15",
+  "startedAt":  "2026-04-23T19:44:39.175554Z",
+  "args":  [
+    "--env_name",
+    "Go1JoystickFlatTerrain",
+    "--num_envs",
+    "512",
+    "--num_timesteps",
+    "50000000",
+    "--use_wandb"
+  ],
+  "program":  "-m learning.train_jax_ppo",
+  "git":  {
+    "remote":  "git@github.com:mkleszcz11/mujoco_playground.git",
+    "commit":  "9c2dce4a3519cd4bb9d299bf28a6ef3f5086844b"
+  },
+  "email":  "marcinkmk11@gmail.com",
+  "root":  "/home/marcin/projects/robot_learning/unitree_go2_rl/mujoco_playground",
+  "host":  "marcin",
+  "executable":  "/home/marcin/projects/robot_learning/unitree_go2_rl/mujoco_playground/.venv/bin/python",
+  "cpu_count":  16,
+  "cpu_count_logical":  22,
+  "gpu":  "NVIDIA RTX 500 Ada Generation Laptop GPU",
+  "gpu_count":  1,
+  "disk":  {
+    "/":  {
+      "total":  "1005867986944",
+      "used":  "750096637952"
+    }
+  },
+  "memory":  {
+    "total":  "33122435072"
+  },
+  "gpu_nvidia":  [
+    {
+      "name":  "NVIDIA RTX 500 Ada Generation Laptop GPU",
+      "memoryTotal":  "4292870144",
+      "cudaCores":  2048,
+      "architecture":  "Ada",
+      "uuid":  "GPU-46fca320-8a4c-cc86-f859-37bdac31d6aa"
+    }
+  ],
+  "cudaVersion":  "12.8",
+  "writerId":  "6pmjmxvilaxfcesqre8awihl8lcsaypk"
+}

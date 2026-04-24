@@ -1,0 +1,19 @@
+No checkpoint path provided, not restoring from checkpoint
+Checkpoint path: /home/marcin/projects/robot_learning/unitree_go2_rl/mujoco_playground/logs/Go1JoystickFlatTerrain-20260423-214438/checkpoints
+0: reward=0.002
+6553600: reward=2.115
+13107200: reward=14.374
+19660800: reward=17.617
+26214400: reward=19.722
+32768000: reward=22.312
+39321600: reward=25.342
+45875200: reward=26.141
+52428800: reward=27.316
+58982400: reward=27.288
+Done training.
+Time to JIT compile: 82.08140735900088
+Time to train: 718.9422983349978
+Starting inference...
+FPS for rendering: 25.0
+100%|████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████| 500/500 [00:05<00:00, 94.88it/s]
+Rollout video saved as '/home/marcin/projects/robot_learning/unitree_go2_rl/mujoco_playground/logs/Go1JoystickFlatTerrain-20260423-214438/rollout0.mp4'.
