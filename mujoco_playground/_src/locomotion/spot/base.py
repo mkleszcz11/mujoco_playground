@@ -31,6 +31,7 @@ def get_assets() -> Dict[str, bytes]:
   assets = {}
   path = mjx_env.ROOT_PATH / "locomotion" / "spot" / "xmls"
   mjx_env.update_assets(assets, path, "*.xml")
+  mjx_env.update_assets(assets, path / "assets")
   path = mjx_env.MENAGERIE_PATH / "boston_dynamics_spot"
   mjx_env.update_assets(assets, path, "*.xml")
   mjx_env.update_assets(assets, path / "assets")

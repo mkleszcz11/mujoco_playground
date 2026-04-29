@@ -63,9 +63,11 @@ def default_config() -> config_dict.ConfigDict:
               feet_clearance=-2.0,
               feet_height=-0.1,
               feet_air_time=0.1,
+              base_height=0.0,
           ),
           tracking_sigma=0.25,
           max_foot_height=0.12,
+          base_height_target=0.50,
       ),
       pert_config=config_dict.create(
           enable=False,
@@ -93,11 +95,18 @@ class Joystick(spot_base.SpotEnv):
       config: config_dict.ConfigDict = default_config(),
       config_overrides: Optional[Dict[str, Union[str, int, list[Any]]]] = None,
   ):
+    if task.startswith("rough"):
+        config.naconmax = 4 * 8192  # same as flat; bump to 8*8192 if ncon saturates
+        config.njmax = 12 + 48
+        config.reward_config.scales.feet_air_time = 0.2
+        config.reward_config.scales.base_height = 1.0
+
     super().__init__(
         xml_path=consts.task_to_xml(task).as_posix(),
         config=config,
         config_overrides=config_overrides,
     )
+
     self._post_init()
     self._pert_func = (
         self._maybe_apply_perturbation
@@ -134,6 +143,21 @@ class Joystick(spot_base.SpotEnv):
 
     # Weights for the posture cost.
     self._weights = jp.array([1.0, 1.0, 1.0] * 4)
+    
+    # Compute scandots
+    xs = np.linspace(-1.0, 1.0, 11)
+    ys = np.linspace(-1.0, 1.0, 11)
+    gx, gy = np.meshgrid(xs, ys)
+    self._scandot_offsets = jp.array(np.stack([gx.ravel(), gy.ravel()], axis=-1))  # (121, 2)
+
+    try:
+        hfield_id = self._mj_model.hfield("hfield").id
+        self._hfield_nrow = int(self._mj_model.hfield_nrow[hfield_id])
+        self._hfield_ncol = int(self._mj_model.hfield_ncol[hfield_id])
+        self._hfield_size = jp.array(self._mj_model.hfield_size[hfield_id])  # [x, y, z_scale, base]
+        self._has_hfield = True
+    except KeyError:
+        self._has_hfield = False
 
   def reset(self, rng: jax.Array) -> mjx_env.State:
     data = mjx_env.make_data(
@@ -187,10 +211,19 @@ class Joystick(spot_base.SpotEnv):
     # )
 
     rng, cmd_rng, noise_rng = jax.random.split(rng, 3)
+
+    # Cap initial command at level-0 speed (0.4 m/s). curriculum_level starts at
+    # 0 here; the AutoResetWrapper will overwrite it with the preserved value on
+    # subsequent episodes, but the initial command is only used for ~200 steps.
+    _max_speeds = jp.array([0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.3, 1.5])
+    _initial_cmd = self.sample_command(cmd_rng)
+    _initial_cmd = _initial_cmd.at[0].set(
+        jp.clip(_initial_cmd[0], -_max_speeds[0], _max_speeds[0])
+    )
     info = {
         "rng": rng,
         "step": 0,
-        "command": self.sample_command(cmd_rng),
+        "command": _initial_cmd,
         "last_act": jp.zeros(self.mjx_model.nu),
         "last_last_act": jp.zeros(self.mjx_model.nu),
         "motor_targets": jp.zeros(self.mjx_model.nu),
@@ -205,6 +238,8 @@ class Joystick(spot_base.SpotEnv):
         "pert_steps": 0,
         "pert_dir": jp.zeros(3),
         "pert_mag": pert_mag,
+        "curriculum_level": jp.zeros((), dtype=jp.int32),   # 0–9
+        "vel_ok_steps": jp.zeros((), dtype=jp.int32),        # tracking ok timesteps this ep
         # "gait_freq": gait_freq,
         # "gait": gait,
         # "phase": phase,
@@ -216,6 +251,7 @@ class Joystick(spot_base.SpotEnv):
     for k in self._config.reward_config.scales.keys():
       metrics[f"reward/{k}"] = jp.zeros(())
     metrics["swing_peak"] = jp.zeros(())
+    metrics["curriculum_level"] = jp.zeros(())
 
     obs = self._get_obs(data, info, noise_rng)
     reward, done = jp.zeros(2)
@@ -263,11 +299,12 @@ class Joystick(spot_base.SpotEnv):
     # state.info["phase"] = jp.fmod(phase_tp1 + jp.pi, 2 * jp.pi) - jp.pi
 
     state.info["rng"] = rng
-    state.info["command"] = jp.where(
-        state.info["step"] > 200,
-        self.sample_command(cmd_rng),
-        state.info["command"],
-    )
+
+    # Evaluate the refresh condition BEFORE resetting the step counter.
+    # After the jp.where below, state.info["step"] becomes 0 whenever the
+    # condition fires, so checking it again would always be False.
+    should_refresh = state.info["step"] > 200
+
     state.info["step"] = jp.where(
         done | (state.info["step"] > 200),
         0,
@@ -279,6 +316,25 @@ class Joystick(spot_base.SpotEnv):
     for k, v in rewards.items():
       state.metrics[f"reward/{k}"] = v
     state.metrics["swing_peak"] = jp.mean(state.info["swing_peak"])
+
+    # Velocity tracking quality (measured against current command, before refresh).
+    vel_ok = jp.abs(self.get_local_linvel(data)[0] - state.info["command"][0]) < 0.25
+    state.info["vel_ok_steps"] = state.info["vel_ok_steps"] + vel_ok.astype(jp.int32)
+
+    # Curriculum advance at episode end (wrapper resets vel_ok_steps next call).
+    ok_fraction = state.info["vel_ok_steps"] / self._config.episode_length
+    advance = done & (ok_fraction > 0.8)
+    state.info["curriculum_level"] = jp.minimum(
+        state.info["curriculum_level"] + jp.where(advance, 1, 0), 9
+    )
+    state.metrics["curriculum_level"] = state.info["curriculum_level"].astype(jp.float32)
+
+    # Command refresh every ~200 steps, capped to current curriculum level.
+    max_speeds = jp.array([0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.3, 1.5])
+    new_cmd = self.sample_command(cmd_rng)
+    max_vx = max_speeds[state.info["curriculum_level"]]
+    new_cmd = new_cmd.at[0].set(jp.clip(new_cmd[0], -max_vx, max_vx))
+    state.info["command"] = jp.where(should_refresh, new_cmd, state.info["command"])
 
     done = done.astype(reward.dtype)
     state = state.replace(data=data, obs=obs, reward=reward, done=done)
@@ -359,6 +415,8 @@ class Joystick(spot_base.SpotEnv):
         info["last_act"],
         info["command"],
     ])
+    scandots = self._get_scandots(data)   # (121,) or zeros
+
     privileged_state = jp.hstack([
         state,
         gyro,
@@ -374,6 +432,7 @@ class Joystick(spot_base.SpotEnv):
         data.sensordata[self._foot_linvel_sensor_adr].ravel(),
         info["feet_air_time"],
         data.xfrc_applied[self._torso_body_id, :3],
+        scandots,
     ])
 
     return {
@@ -417,6 +476,7 @@ class Joystick(spot_base.SpotEnv):
         "feet_air_time": self._reward_feet_air_time(
             info["feet_air_time"], first_contact, info["command"]
         ),
+        "base_height": self._cost_base_height(data.qpos[2]),
         # "feet_phase": self._cost_feet_phase(data, info["phase"],
         # info["foot_height"]),
     }
@@ -542,6 +602,9 @@ class Joystick(spot_base.SpotEnv):
     )
     return jp.sum(jp.square(foot_z - rz))
 
+  def _cost_base_height(self, z: jax.Array) -> jax.Array:
+    return jp.square(z - self._config.reward_config.base_height_target)
+
   # Perturbation and command sampling.
 
   def _maybe_apply_perturbation(
@@ -600,6 +663,30 @@ class Joystick(spot_base.SpotEnv):
         wait,
         state,
     )
+
+  def _get_scandots(self, data: mjx.Data) -> jax.Array:
+      if not self._has_hfield:
+          return jp.zeros(121)
+      torso_pos = data.xpos[self._torso_body_id]   # (3,)
+      torso_quat = data.xquat[self._torso_body_id]  # (4,) wxyz
+      # Extract 2D yaw rotation matrix from quaternion
+      # quat = [w, x, y, z], yaw rotation in XY plane:
+      w, x, y, z = torso_quat
+      # 2D rotation: R = [[cos, -sin], [sin, cos]]
+      cos_yaw = 1 - 2*(y*y + z*z)
+      sin_yaw = 2*(w*z + x*y)
+      R = jp.array([[cos_yaw, -sin_yaw], [sin_yaw, cos_yaw]])
+      # Rotate body-frame offsets → world frame
+      world_xy = torso_pos[:2] + (R @ self._scandot_offsets.T).T  # (121, 2)
+      # World XY → hfield pixel indices (nearest-neighbor)
+      # hfield_size = [x_half, y_half, z_scale, base_z]
+      px = (world_xy[:, 0] + self._hfield_size[0]) / (2 * self._hfield_size[0]) * (self._hfield_ncol - 1)
+      py = (world_xy[:, 1] + self._hfield_size[1]) / (2 * self._hfield_size[1]) * (self._hfield_nrow - 1)
+      col = jp.clip(jp.round(px).astype(jp.int32), 0, self._hfield_ncol - 1)
+      row = jp.clip(jp.round(py).astype(jp.int32), 0, self._hfield_nrow - 1)
+      raw = self.mjx_model.hfield_data[row * self._hfield_ncol + col]  # (121,)
+      heights = raw * self._hfield_size[2]  # apply z_scale
+      return heights - torso_pos[2]  # terrain-relative
 
   def sample_command(self, rng: jax.Array) -> jax.Array:
     """Samples a random command with a 10% chance of being zero."""

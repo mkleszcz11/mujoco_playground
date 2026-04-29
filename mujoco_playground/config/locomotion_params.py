@@ -148,6 +148,16 @@ def brax_ppo_config(
       value_obs_key="privileged_state",
     )
 
+  elif env_name in ("SpotJoystickRoughTerrain",):
+    rl_config.num_timesteps = 150_000_000
+    rl_config.num_evals = 40
+    rl_config.network_factory = config_dict.create(
+      policy_hidden_layer_sizes=(512, 256, 128),
+      value_hidden_layer_sizes=(512, 256, 128),
+      policy_obs_key="state",
+      value_obs_key="privileged_state",
+    )
+
   elif env_name in (
       "BarkourJoystick",
       "H1InplaceGaitTracking",
