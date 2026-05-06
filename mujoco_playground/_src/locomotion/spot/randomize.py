@@ -81,6 +81,14 @@ def domain_randomize(model: mjx.Model, rng: jax.Array):
         model.dof_damping[6:] * dkd
     )
 
+    # Physics-DR: contact stiffness (solref timeconst) only.
+    # Floor contact stiffness (solref timeconst): default×U(0.5, 2.0).
+    rng, key = jax.random.split(rng)
+    geom_solref = model.geom_solref.at[FLOOR_GEOM_ID, 0].set(
+        model.geom_solref[FLOOR_GEOM_ID, 0]
+        * jax.random.uniform(key, minval=0.5, maxval=2.0)
+    )
+
     return (
         geom_friction,
         dof_frictionloss,
@@ -89,6 +97,7 @@ def domain_randomize(model: mjx.Model, rng: jax.Array):
         qpos0,
         actuator_gainprm,
         dof_damping,
+        geom_solref,
     )
 
   (
@@ -99,6 +108,7 @@ def domain_randomize(model: mjx.Model, rng: jax.Array):
       qpos0,
       actuator_gainprm,
       dof_damping,
+      geom_solref,
   ) = rand_dynamics(rng)
 
   in_axes = jax.tree_util.tree_map(lambda x: None, model)
@@ -110,6 +120,7 @@ def domain_randomize(model: mjx.Model, rng: jax.Array):
       "qpos0": 0,
       "actuator_gainprm": 0,
       "dof_damping": 0,
+      "geom_solref": 0,
   })
 
   model = model.tree_replace({
@@ -120,6 +131,7 @@ def domain_randomize(model: mjx.Model, rng: jax.Array):
       "qpos0": qpos0,
       "actuator_gainprm": actuator_gainprm,
       "dof_damping": dof_damping,
+      "geom_solref": geom_solref,
   })
 
   return model, in_axes

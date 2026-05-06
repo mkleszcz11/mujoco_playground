@@ -15,7 +15,7 @@
   <asset>
     <texture type="2d" name="groundplane" file="assets/rocky_texture.png"/>
     <material name="groundplane" texture="groundplane" texuniform="true" texrepeat="5 5" reflectance=".8"/>
-    <hfield name="hfield" file="assets/hfield.png" size="20 20 .05 1.0"/>
+    <hfield name="hfield" file="assets/hfield.png" size="40 40 .05 1.0"/>
   </asset>
   
   <worldbody>
